@@ -224,14 +224,14 @@ muss:
 ```bash
 npm version patch --no-git-tag-version
 git add package.json package-lock.json
-git commit -m "Release frontend v2.0.3"
+git commit -m "Release frontend v2.0.4"
 git push origin main
-git tag v2.0.3
-git push origin v2.0.3
+git tag v2.0.4
+git push origin v2.0.4
 ```
 
 Der Workflow baut das Frontend auf dem ISPConfig-Server mit der Datei
-`/path/to/deploy/site/web/.srbasar/frontend/shared/.env`. Der fertige Build
+`/path/to/deploy/site/private/frontend/shared/.env`. Der fertige Build
 landet in einem versionierten Release-Verzeichnis. Danach wird der ISPConfig-
 Webpfad `/path/to/deploy/site/web` bleibt ISPConfig-kompatibel bestehen;
 Assets werden vor dem atomaren Wechsel der `index.html` bereitgestellt. Die

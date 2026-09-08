@@ -14,7 +14,7 @@ if [[ ! -d "$SOURCE_DIR" ]]; then
   exit 66
 fi
 
-APP_ROOT="${SRBASAR_FRONTEND_ROOT:-/path/to/deploy/site/web/.srbasar/frontend}"
+APP_ROOT="${SRBASAR_FRONTEND_ROOT:-/path/to/deploy/site/private/frontend}"
 WEB_ROOT="${SRBASAR_FRONTEND_WEB_ROOT:-/path/to/deploy/site/web}"
 CURRENT_LINK="$APP_ROOT/current"
 SHARED_DIR="$APP_ROOT/shared"

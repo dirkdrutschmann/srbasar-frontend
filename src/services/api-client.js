@@ -3,7 +3,7 @@ import { getApiUrl } from '@/config/env'
 
 const apiClient = axios.create({
   baseURL: getApiUrl(),
-  timeout: 2000,
+  timeout: 10000,
   headers: {
     'Content-Type': 'application/json'
   }

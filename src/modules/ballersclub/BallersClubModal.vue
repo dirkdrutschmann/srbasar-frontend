@@ -48,11 +48,11 @@ function openContact(channel) {
 </script>
 <style scoped>
 .bc-dialog{width:min(34rem,calc(100% - 2rem));max-height:calc(100dvh - 2rem);border:0;border-radius:1rem;padding:2rem;overflow:auto;box-shadow:0 1.5rem 5rem #0005}
-.bc-dialog::backdrop{background:#071426b3}.bc-dialog h2{font-size:2rem;color:var(--bc-yellow);margin:0 1.4rem 1rem 0}.bc-dialog p{line-height:1.6}
-.bc-close{position:absolute;right:.8rem;top:.5rem;background:none;border:0;color:#fff;cursor:pointer;font:2rem Arial;padding:.4rem}
+.bc-dialog::backdrop{background:#071426b3}.bc-dialog h2{font-size:2rem;color:var(--bc-accent);margin:0 1.4rem 1rem 0}.bc-dialog p{line-height:1.6}
+.bc-close{position:absolute;right:.8rem;top:.5rem;background:none;border:0;color:var(--bc-text);cursor:pointer;font:2rem Arial;padding:.4rem}
 .bc-dialog form,.bc-dialog label{display:grid;gap:.6rem}.bc-dialog form{gap:1rem}.bc-dialog label{font-size:.9375rem}
-.bc-dialog input{width:100%;min-width:0;border:1px solid #6885a5;border-radius:.5rem;background:#fff;color:#002652;padding:.7rem;font:1rem Ballers Sans,Arial,sans-serif}
-.bc-dialog input:focus-visible{outline:3px solid var(--bc-yellow);outline-offset:2px}.bc-form-row{display:grid;grid-template-columns:1fr 2fr;gap:1rem}.bc-form-notice{font-size:.8125rem;margin:0}
+.bc-dialog input{width:100%;min-width:0;border:1px solid #6885a5;border-radius:.5rem;background:#fff;color:var(--bc-navy);padding:.7rem;font:1rem Ballers Sans,Arial,sans-serif}
+.bc-dialog input:focus-visible{outline:3px solid var(--bc-accent);outline-offset:2px}.bc-form-row{display:grid;grid-template-columns:1fr 2fr;gap:1rem}.bc-form-notice{font-size:.8125rem;margin:0}
 .bc-dialog-actions{display:flex;gap:1rem;flex-wrap:wrap}.bc-dialog-actions button{flex:1}
 @media(max-width:380px){.bc-dialog{padding:1.4rem}.bc-form-row{grid-template-columns:1fr}}
 </style>

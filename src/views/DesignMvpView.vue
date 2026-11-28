@@ -188,8 +188,8 @@
             </div>
           </div>
 
-          <p v-if="ballersState.enabled && !ballersState.available && filters.source !== 'TeamSL'" class="results-meta" role="status">Ballers Club ist vorübergehend nicht verfügbar. Veraltete Turniere werden ausgeblendet.</p>
-          <p v-else-if="ballersState.status === 'stale' && filters.source !== 'TeamSL'" class="results-meta" role="status">Ballers Club: Der letzte bestätigte Stand wird angezeigt. Die Aktualisierung wird erneut versucht.</p>
+          <p v-if="showBallersStatus && ballersState.enabled && !ballersState.available" class="results-meta" role="status">Ballers Club ist vorübergehend nicht verfügbar. Veraltete Turniere werden ausgeblendet.</p>
+          <p v-else-if="showBallersStatus && ballersState.status === 'stale'" class="results-meta" role="status">Ballers Club: Der letzte bestätigte Stand wird angezeigt. Die Aktualisierung wird erneut versucht.</p>
 
           <div v-if="previewMode === 'loading'" class="skeleton-list" aria-live="polite" aria-label="Spiele werden geladen">
             <article v-for="skeleton in 3" :key="skeleton" class="game-card skeleton-card">
@@ -894,8 +894,23 @@
       </section>
         </div>
       </div>
-      <BallersClubDetailModal v-if="selectedBallersGame" :game="selectedBallersGame" :available="Boolean(ballersState.available && selectedBallersGame.freeSpots > 0)" @close="selectedBallersGame = null" @request="openBallersApplication" />
-      <BallersClubModal v-if="selectedBallersApplicationGame" :game="selectedBallersApplicationGame" :contact="ballersState.contact" :available="Boolean(ballersState.available && selectedBallersApplicationGame.freeSpots > 0)" :valid-until="new Date(ballersState.updatedAt).getTime() + 15 * 60 * 1000" @close="selectedBallersApplicationGame = null" />
+      <BallersClubDetailModal
+        v-if="selectedBallersGame"
+        :data-theme="theme"
+        :game="selectedBallersGame"
+        :available="Boolean(ballersState.available && selectedBallersGame.freeSpots > 0)"
+        @close="selectedBallersGame = null"
+        @request="openBallersApplication"
+      />
+      <BallersClubModal
+        v-if="selectedBallersApplicationGame"
+        :data-theme="theme"
+        :game="selectedBallersApplicationGame"
+        :contact="ballersState.contact"
+        :available="Boolean(ballersState.available && selectedBallersApplicationGame.freeSpots > 0)"
+        :valid-until="new Date(ballersState.updatedAt).getTime() + 15 * 60 * 1000"
+        @close="selectedBallersApplicationGame = null"
+      />
     </Teleport>
   </section>
 </template>
@@ -1139,6 +1154,7 @@ const hasLseGames = computed(() => (
   && (filters.license === defaultFilters.license || isLseFilterActive.value)
 ))
 const showBallersClubFilter = computed(() => Boolean(ballersState.value.available) || filters.source === 'Ballers Club')
+const showBallersStatus = computed(() => liveApiStatus.value === 'success' && filters.source !== 'TeamSL')
 const isBallersClubFilterActive = computed(() => filters.source === 'Ballers Club')
 const visibleQuickFilters = computed(() => quickFilters.filter((filter) => (
   filter.id !== 'atRisk' && filter.id !== 'lse'
@@ -1777,7 +1793,10 @@ async function loadLiveGames() {
     if (requestSequence !== liveRequestSequence) return
     liveApiStatus.value = 'error'
     ballersState.value = { ...ballersState.value, available: false }
-    liveApiError.value = error?.message || 'Die Live-API ist momentan nicht erreichbar.'
+    const timedOut = error?.code === 'ECONNABORTED' || error?.code === 'ETIMEDOUT'
+    liveApiError.value = timedOut
+      ? 'Der Server hat zu lange gebraucht. Bitte versuche es erneut. Deine Filter bleiben erhalten.'
+      : error?.message || 'Die Live-API ist momentan nicht erreichbar.'
     previewMode.value = 'error'
   }
 }
@@ -2216,6 +2235,20 @@ onUnmounted(() => {
   font-family: Inter, ui-sans-serif, system-ui, -apple-system, BlinkMacSystemFont, "Segoe UI", sans-serif;
   text-align: left;
   line-height: 1.45;
+}
+
+.design-mvp[data-theme="light"] {
+  --mvp-text-soft: #50627a;
+  --mvp-text-faint: #5f7087;
+  --mvp-border: rgba(102, 125, 155, 0.28);
+  --mvp-brand: #b7421b;
+  --mvp-brand-dark: #963410;
+  --mvp-blue: #1e5fbf;
+  --mvp-green: #137350;
+  --mvp-violet: #6447bd;
+  --mvp-danger: #a32a3f;
+  --mvp-danger-border: #d9a3ad;
+  color-scheme: light;
 }
 
 .design-mvp[data-theme="dark"] {
@@ -2751,6 +2784,11 @@ onUnmounted(() => {
 
 .quick-filter--ballers svg {
   color: #d09f00;
+}
+
+.design-mvp[data-theme="light"] .quick-filter--ballers,
+.design-mvp[data-theme="light"] .quick-filter--ballers svg {
+  color: #6a4f00;
 }
 
 .quick-filter--license:hover,
@@ -3416,6 +3454,16 @@ onUnmounted(() => {
 .state-card--error .state-icon {
   background: rgba(220, 53, 69, 0.12);
   color: #dc3545;
+}
+
+.design-mvp[data-theme="light"] .state-card--error {
+  border-color: var(--mvp-danger-border);
+  background: color-mix(in srgb, var(--mvp-danger-soft) 45%, var(--mvp-surface-solid));
+}
+
+.design-mvp[data-theme="light"] .state-card--error .state-icon {
+  background: var(--mvp-danger-soft);
+  color: var(--mvp-danger);
 }
 
 .state-content {
@@ -4375,6 +4423,12 @@ onUnmounted(() => {
 .radius-error svg {
   flex: 0 0 auto;
   margin-top: 0.1rem;
+}
+
+.design-mvp[data-theme="light"] .radius-error {
+  border-color: var(--mvp-danger-border);
+  background: var(--mvp-danger-soft);
+  color: var(--mvp-danger) !important;
 }
 
 .radius-disable {

@@ -228,17 +228,17 @@ git tag v2.0.4
 git push origin v2.0.4
 ```
 
-Der Workflow baut das Frontend auf dem ISPConfig-Server mit der Datei
-`/path/to/deploy/site/private/frontend/shared/.env`. Der fertige Build
-landet in einem versionierten Release-Verzeichnis. Danach wird der ISPConfig-
-Webpfad `/path/to/deploy/site/web` bleibt ISPConfig-kompatibel bestehen;
-Assets werden vor dem atomaren Wechsel der `index.html` bereitgestellt. Die
-Release-Auswahl wird zusätzlich über `current` dokumentiert. Vorherige Releases
-bleiben für einen Rollback erhalten.
+GitHub Actions führt die Jobs im Original-Repository aus. Pull Requests aus
+Forks werden übersprungen. Ein Release-Tag baut das Frontend auf dem ISPConfig-Server
+mit `shared/.env` unter dem konfigurierten Frontend-Verzeichnis. Der Workflow
+kopiert die Assets in das Webverzeichnis und schaltet die `index.html` atomar um.
+`current` zeigt auf das aktive Release. Frühere Releases bleiben für einen Rollback erhalten.
 
-Für das Repository werden die Actions-Secrets `DEPLOY_SSH_KEY` und
-`DEPLOY_KNOWN_HOSTS` benötigt. Der private Schlüssel wird nicht im Repository
-gespeichert.
+Der Deploy-Job liest diese GitHub Actions Secrets:
+
+- `DEPLOY_HOST`, `DEPLOY_PORT`, `DEPLOY_USER`, `DEPLOY_SSH_KEY`, `DEPLOY_KNOWN_HOSTS`
+- `FRONTEND_ROOT` für die Release-Struktur, `FRONTEND_INCOMING` für Uploads und
+  `FRONTEND_WEB_ROOT` für das ISPConfig-Webverzeichnis
 
 ## 🔧 Konfiguration
 

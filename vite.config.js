@@ -1,15 +1,10 @@
-import { sentryVitePlugin } from "@sentry/vite-plugin";
 import { defineConfig } from "vite";
 import vue from "@vitejs/plugin-vue";
 import vueDevTools from "vite-plugin-vue-devtools";
 import { resolve } from "path";
 
 export default defineConfig({
-  plugins: [vue(), vueDevTools(), sentryVitePlugin({
-    org: "pronomix",
-    project: "srbasar",
-    url: "https://telemetry.example.invalid/"
-  })],
+  plugins: [vue(), vueDevTools()],
 
   resolve: {
     alias: {
@@ -20,9 +15,5 @@ export default defineConfig({
   server: {
     port: 5173,
     host: true
-  },
-
-  build: {
-    sourcemap: true
   }
 });

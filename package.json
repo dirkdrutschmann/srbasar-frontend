@@ -1,6 +1,6 @@
 {
   "name": "srbasar_frontend",
-  "version": "2.0.11",
+  "version": "2.0.12",
   "private": true,
   "type": "module",
   "scripts": {
@@ -20,8 +20,6 @@
     "@fortawesome/free-solid-svg-icons": "^7.0.0",
     "@fortawesome/vue-fontawesome": "^3.1.1",
     "@popperjs/core": "^2.11.8",
-    "@sentry/vite-plugin": "^4.4.0",
-    "@sentry/vue": "^10.19.0",
     "@vuepic/vue-datepicker": "^11.0.2",
     "@vueuse/core": "^13.6.0",
     "axios": "^1.11.0",

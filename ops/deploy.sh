@@ -18,8 +18,8 @@ pushd "$SOURCE_DIR" >/dev/null
 npm run audit:production
 popd >/dev/null
 
-APP_ROOT="${SRBASAR_FRONTEND_ROOT:-/path/to/deploy/site/private/frontend}"
-WEB_ROOT="${SRBASAR_FRONTEND_WEB_ROOT:-/path/to/deploy/site/web}"
+APP_ROOT="${SRBASAR_FRONTEND_ROOT:?Set SRBASAR_FRONTEND_ROOT for deployment}"
+WEB_ROOT="${SRBASAR_FRONTEND_WEB_ROOT:?Set SRBASAR_FRONTEND_WEB_ROOT for deployment}"
 CURRENT_LINK="$APP_ROOT/current"
 SHARED_DIR="$APP_ROOT/shared"
 RELEASES_DIR="$APP_ROOT/releases"

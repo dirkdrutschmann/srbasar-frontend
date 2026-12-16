@@ -167,6 +167,7 @@
                 <span>Sortieren</span>
                 <select v-model="sortBy" aria-label="Spiele sortieren">
                   <option value="date">Bald verfügbar</option>
+                  <option v-if="isTravelFilterActive" value="travelTime">Kürzeste Anfahrt</option>
                   <option v-if="userLocation" value="distance">Kürzeste Entfernung</option>
                   <option value="league">Liga A–Z</option>
                   <option value="venue">Halle A–Z</option>
@@ -190,6 +191,19 @@
 
           <p v-if="showBallersStatus && ballersState.enabled && !ballersState.available" class="results-meta" role="status">Ballers Club ist vorübergehend nicht verfügbar. Veraltete Turniere werden ausgeblendet.</p>
           <p v-else-if="showBallersStatus && ballersState.status === 'stale'" class="results-meta" role="status">Ballers Club: Der letzte bestätigte Stand wird angezeigt. Die Aktualisierung wird erneut versucht.</p>
+
+          <div v-if="isTravelFilterActive && (travelState.loading || travelState.notice)" class="travel-status-banner" role="status" aria-live="polite">
+            <font-awesome-icon
+              :icon="travelState.loading ? ['fas', 'spinner'] : ['fas', 'circle-info']"
+              :class="{ 'is-spinning': travelState.loading }"
+              aria-hidden="true"
+            />
+            <span v-if="travelState.loading">
+              Anfahrtszeiten ({{ activeTravelModeMeta.label }}) werden berechnet
+              <template v-if="travelState.total > 0">({{ travelState.completed }}/{{ travelState.total }} Hallen)</template> …
+            </span>
+            <span v-else>{{ travelState.notice }}</span>
+          </div>
 
           <div v-if="previewMode === 'loading'" class="skeleton-list" aria-live="polite" aria-label="Spiele werden geladen">
             <article v-for="skeleton in 3" :key="skeleton" class="game-card skeleton-card">
@@ -236,7 +250,11 @@
           <div
             v-else-if="effectiveViewMode === 'list'"
             class="game-table"
-            :class="{ 'game-table--with-distance': userLocation }"
+            :class="{
+              'game-table--with-distance': userLocation && !isTravelFilterActive,
+              'game-table--with-travel': !userLocation && isTravelFilterActive,
+              'game-table--with-distance-and-travel': userLocation && isTravelFilterActive
+            }"
             role="table"
             aria-label="Spiele als Liste"
             aria-live="polite"
@@ -310,6 +328,14 @@
                   </span>
                   <span v-else class="table-distance table-distance--unknown">—</span>
                 </div>
+                <div v-if="isTravelFilterActive" class="table-cell table-cell--travel" role="cell">
+                  <small class="table-cell-label">Anfahrt</small>
+                  <span v-if="getGameTravelDisplay(game)" class="table-distance table-distance--travel">
+                    <font-awesome-icon :icon="activeTravelModeMeta.icon" aria-hidden="true" />
+                    {{ getGameTravelDisplay(game) }}
+                  </span>
+                  <span v-else class="table-distance table-distance--unknown">—</span>
+                </div>
                 <div class="table-cell table-cell--action" role="cell">
                   <span title="Spieldetails öffnen">
                     <span class="sr-only">Details</span>
@@ -378,6 +404,10 @@
 
               <div class="game-card-footer">
                 <div class="game-tags">
+                  <span v-if="isTravelFilterActive && getGameTravelDisplay(game)" class="game-tag game-tag--travel">
+                    <font-awesome-icon :icon="activeTravelModeMeta.icon" aria-hidden="true" />
+                    {{ getGameTravelDisplay(game) }}
+                  </span>
                   <span v-if="userLocation && Number.isFinite(game.distanceKm)" class="game-tag">{{ game.distance }}</span>
                   <span class="game-tag game-tag--license">{{ game.license }}</span>
                   <GameRiskBadge v-if="game.isAtRisk" />
@@ -504,7 +534,7 @@
     </div>
 
     <button
-      v-if="!isFilterSheetOpen && !isRadiusPickerOpen && !selectedGame && !selectedBallersGame && !selectedBallersApplicationGame && !isImprintOpen && !isSupportOpen"
+      v-if="!isFilterSheetOpen && !isRadiusPickerOpen && !isTravelSheetOpen && !selectedGame && !selectedBallersGame && !selectedBallersApplicationGame && !isImprintOpen && !isSupportOpen"
       class="mobile-filter-fab"
       type="button"
       @click="isFilterSheetOpen = true"
@@ -532,7 +562,7 @@
           <p><strong>Kontakt</strong><br />E-Mail: <a href="mailto:mail@drutschmann.dev">mail@drutschmann.dev</a></p>
           <p><strong>Steuerliche Angaben</strong><br />St.-Nr.: 17/046/09416</p>
           <p><strong>Haftungsausschluss</strong><br />Die Inhalte dieser Website wurden mit größter Sorgfalt erstellt. Für Richtigkeit, Vollständigkeit und Aktualität wird keine Gewähr übernommen. Für externe Links ist ausschließlich deren jeweiliger Betreiber verantwortlich.</p>
-          <p class="legal-note"><strong>Cookies &amp; lokaler Speicher</strong><br />Keine zustimmungspflichtigen Tracking- oder Marketing-Cookies. Die Theme-Präferenz wird ausschließlich lokal im Browser gespeichert.</p>
+          <p class="legal-note"><strong>Cookies &amp; lokaler Speicher</strong><br />Keine zustimmungspflichtigen Tracking- oder Marketing-Cookies. Theme-Präferenz, Filtereinstellungen sowie zwischengespeicherte Geodaten werden ausschließlich lokal im Browser gespeichert.</p>
         </div>
       </section>
         </div>
@@ -604,7 +634,7 @@
 
         <div class="filter-fields">
           <div v-for="filter in filterDefinitions" :key="filter.id" class="filter-field filter-dropdown-field">
-              <span>{{ filter.label }}</span>
+            <span>{{ filter.label }}</span>
             <button
               class="filter-dropdown-trigger"
               :ref="(element) => setFilterTriggerRef(filter.id, element)"
@@ -658,16 +688,16 @@
                     :aria-multiselectable="filter.multiple ? 'true' : undefined"
                   >
                     <button
-                      v-if="filter.id === 'venue'"
+                      v-if="filter.multiple"
                       class="filter-dropdown-option"
-                      :class="{ 'is-selected': !filters.venue.length }"
+                      :class="{ 'is-selected': isFilterDefault(filter.id) }"
                       type="button"
                       role="option"
-                      :aria-selected="!filters.venue.length"
-                      @click="clearVenueFilter"
+                      :aria-selected="isFilterDefault(filter.id)"
+                      @click="clearMultiFilter(filter.id)"
                     >
-                      <span>Alle Hallen</span>
-                      <font-awesome-icon v-if="!filters.venue.length" :icon="['fas', 'check']" aria-hidden="true" />
+                      <span>{{ filter.allLabel }}</span>
+                      <font-awesome-icon v-if="isFilterDefault(filter.id)" :icon="['fas', 'check']" aria-hidden="true" />
                     </button>
                     <button
                       v-for="option in getFilterOptions(filter)"
@@ -684,12 +714,13 @@
                     </button>
                     <p v-if="!getFilterOptions(filter).length" class="filter-dropdown-empty">Keine verfügbaren Optionen</p>
                   </div>
-                  <p v-if="filter.multiple && filters.venue.length" class="filter-dropdown-summary">
-                    {{ filters.venue.length }} Hallen ausgewählt
+                  <p v-if="filter.multiple && getMultiFilterSelectionCount(filter.id)" class="filter-dropdown-summary">
+                    {{ getMultiFilterSelectionCount(filter.id) }} {{ filter.countLabel }} ausgewählt
                   </p>
                 </div>
               </div>
             </Teleport>
+
             <div v-if="filter.id === 'date' && filters.date === 'Bestimmtes Datum'" class="filter-date-picker">
               <div class="date-picker-heading">
                 <div>
@@ -738,7 +769,155 @@
                 </div>
               </div>
             </div>
+
+            <div v-if="filter.id === 'date' && filters.date === 'Datumsbereich'" class="filter-inline-grid">
+              <label class="filter-sub-field">
+                <span>Von</span>
+                <input v-model="filters.dateFrom" type="date" :min="todayDateInputValue" />
+              </label>
+              <label class="filter-sub-field">
+                <span>Bis</span>
+                <input v-model="filters.dateTo" type="date" :min="filters.dateFrom || todayDateInputValue" />
+              </label>
+            </div>
           </div>
+
+          <div class="filter-field">
+            <span>Spielklasse / Bereich</span>
+            <div class="filter-chip-group" role="group" aria-label="Spielklasse filtern">
+              <button
+                v-for="leagueType in availableLeagueTypes"
+                :key="leagueType"
+                class="filter-chip"
+                :class="{ 'is-active': filters.leagueTypes.includes(leagueType) }"
+                :aria-pressed="filters.leagueTypes.includes(leagueType)"
+                type="button"
+                @click="toggleLeagueType(leagueType)"
+              >
+                {{ leagueType }}
+              </button>
+            </div>
+          </div>
+
+          <div class="filter-field">
+            <div class="filter-field-header">
+              <span>Zeitfenster (Anpfiff)</span>
+              <button
+                v-if="filters.timeFrom || filters.timeTo"
+                class="filter-inline-reset"
+                type="button"
+                @click="clearTimeWindow"
+              >
+                Leeren
+              </button>
+            </div>
+            <div class="filter-inline-grid">
+              <label class="filter-sub-field">
+                <span>Ab</span>
+                <input v-model="filters.timeFrom" type="time" aria-label="Anpfiff ab Uhrzeit" />
+              </label>
+              <label class="filter-sub-field">
+                <span>Bis</span>
+                <input v-model="filters.timeTo" type="time" aria-label="Anpfiff bis Uhrzeit" />
+              </label>
+            </div>
+          </div>
+
+          <div class="filter-field filter-exclusion-card">
+            <div class="filter-field-header">
+              <span>Zeiten ausschließen</span>
+              <small v-if="filters.excludedTimeSlots.length" class="filter-hint">
+                {{ filters.excludedTimeSlots.length }} aktiv
+              </small>
+            </div>
+            <p class="filter-section-note">Blende Spiele in blockierten Zeitfenstern aus (z. B. eigenes Training).</p>
+
+            <div class="exclusion-scope-row" role="group" aria-label="Geltungsbereich für Zeitausschluss">
+              <button
+                v-for="scopeOption in exclusionScopeOptions"
+                :key="scopeOption.id"
+                class="filter-chip filter-chip--small"
+                :class="{ 'is-active': exclusionDraft.scope === scopeOption.id }"
+                type="button"
+                @click="exclusionDraft.scope = scopeOption.id"
+              >
+                {{ scopeOption.label }}
+              </button>
+            </div>
+
+            <div v-if="exclusionDraft.scope === 'weekday'" class="exclusion-weekday-row" role="group" aria-label="Wochentag auswählen">
+              <button
+                v-for="weekday in WEEKDAY_OPTIONS"
+                :key="weekday.value"
+                class="filter-chip filter-chip--small"
+                :class="{ 'is-active': exclusionDraft.weekday === weekday.value }"
+                type="button"
+                @click="exclusionDraft.weekday = weekday.value"
+              >
+                {{ weekday.short }}
+              </button>
+            </div>
+
+            <label v-if="exclusionDraft.scope === 'date'" class="filter-sub-field">
+              <span>Datum</span>
+              <input v-model="exclusionDraft.date" type="date" :min="todayDateInputValue" />
+            </label>
+
+            <div class="filter-inline-grid">
+              <label class="filter-sub-field">
+                <span>Von</span>
+                <input v-model="exclusionDraft.from" type="time" aria-label="Ausschluss ab Uhrzeit" />
+              </label>
+              <label class="filter-sub-field">
+                <span>Bis</span>
+                <input v-model="exclusionDraft.to" type="time" aria-label="Ausschluss bis Uhrzeit" />
+              </label>
+            </div>
+
+            <div class="exclusion-add-row">
+              <small class="filter-hint">
+                {{ exclusionDraft.scope === 'all' ? 'Mindestens eine Uhrzeit angeben' : 'Ohne Uhrzeit = ganztägig blockiert' }}
+              </small>
+              <button
+                class="secondary-action exclusion-add-button"
+                type="button"
+                :disabled="!canAddExclusionSlot"
+                @click="addExclusionSlot"
+              >
+                <font-awesome-icon :icon="['fas', 'plus']" aria-hidden="true" />
+                Hinzufügen
+              </button>
+            </div>
+
+            <div v-if="filters.excludedTimeSlots.length" class="exclusion-list" aria-label="Ausgeschlossene Zeiten">
+              <button
+                v-for="slot in filters.excludedTimeSlots"
+                :key="slot.id"
+                class="exclusion-pill"
+                type="button"
+                :aria-label="'Ausschluss entfernen: ' + formatTimeSlotLabel(slot)"
+                @click="removeExclusionSlot(slot.id)"
+              >
+                <font-awesome-icon :icon="['fas', 'ban']" aria-hidden="true" />
+                <span>{{ formatTimeSlotLabel(slot) }}</span>
+                <font-awesome-icon :icon="['fas', 'xmark']" aria-hidden="true" />
+              </button>
+            </div>
+          </div>
+
+          <button
+            class="nearby-toggle"
+            type="button"
+            aria-haspopup="dialog"
+            @click="openTravelFilterSheet"
+          >
+            <span class="nearby-toggle-copy">
+              <strong>Anfahrtszeit begrenzen</strong>
+              <small>{{ travelFilterSummaryText }}</small>
+            </span>
+            <span class="toggle-track" :class="{ 'is-active': isTravelFilterActive }" aria-hidden="true"><span></span></span>
+          </button>
+
           <button
             class="nearby-toggle"
             type="button"
@@ -771,6 +950,141 @@
           <button class="primary-action" type="button" @click="closeFilterSheet">
             {{ resultCount }} Spiele anzeigen
             <font-awesome-icon :icon="['fas', 'arrow-right']" aria-hidden="true" />
+          </button>
+        </div>
+      </section>
+        </div>
+
+        <div v-if="isTravelSheetOpen" class="modal-backdrop" @click.self="closeTravelFilterSheet">
+      <section class="radius-sheet travel-sheet" role="dialog" aria-modal="true" aria-labelledby="travel-title">
+        <div class="sheet-handle" aria-hidden="true"></div>
+        <div class="sheet-header">
+          <div>
+            <p class="eyebrow">Anfahrtsfilter</p>
+            <h2 id="travel-title">Anfahrtszeit festlegen</h2>
+          </div>
+          <button class="icon-button icon-button--subtle" type="button" aria-label="Anfahrtsfilter schließen" @click="closeTravelFilterSheet">
+            <font-awesome-icon :icon="['fas', 'xmark']" aria-hidden="true" />
+          </button>
+        </div>
+
+        <p class="radius-intro">Gib deine Startadresse an und filtere Spiele nach maximaler Fahrzeit zur Halle.</p>
+
+        <div class="travel-field">
+          <div class="filter-field-header">
+            <span>Startadresse</span>
+            <button
+              class="filter-inline-reset"
+              type="button"
+              :disabled="isTravelGeocoding"
+              @click="useCurrentLocationForTravel"
+            >
+              <font-awesome-icon :icon="['fas', 'location-crosshairs']" aria-hidden="true" />
+              Aktueller Standort
+            </button>
+          </div>
+          <div class="travel-address-input">
+            <font-awesome-icon :icon="['fas', 'location-dot']" aria-hidden="true" />
+            <input
+              v-model="travelDraft.address"
+              type="search"
+              placeholder="z. B. Alexanderplatz 1, Berlin oder PLZ"
+              aria-label="Startadresse eingeben"
+              autocomplete="street-address"
+              @input="onTravelAddressInput"
+              @keydown.enter.prevent="applyTravelFilter"
+            />
+            <button
+              v-if="travelDraft.address"
+              type="button"
+              aria-label="Adresse leeren"
+              @click="clearTravelDraftAddress"
+            >
+              <font-awesome-icon :icon="['fas', 'xmark']" aria-hidden="true" />
+            </button>
+          </div>
+
+          <div v-if="travelAddressSuggestions.length" class="travel-suggestions" role="listbox" aria-label="Adressvorschläge">
+            <button
+              v-for="(suggestion, index) in travelAddressSuggestions"
+              :key="suggestion.label + '-' + index"
+              class="travel-suggestion-item"
+              type="button"
+              role="option"
+              @click="selectTravelSuggestion(suggestion)"
+            >
+              <font-awesome-icon :icon="['fas', 'location-dot']" aria-hidden="true" />
+              <span>
+                <strong>{{ suggestion.label }}</strong>
+                <small v-if="suggestion.fullLabel && suggestion.fullLabel !== suggestion.label">{{ suggestion.fullLabel }}</small>
+              </span>
+            </button>
+          </div>
+
+          <p v-if="travelDraft.origin" class="travel-origin-badge">
+            <font-awesome-icon :icon="['fas', 'circle-check']" aria-hidden="true" />
+            Startpunkt: {{ travelDraft.origin.label || travelDraft.address }}
+          </p>
+        </div>
+
+        <div class="travel-field">
+          <span>Verkehrsmittel</span>
+          <div class="travel-mode-group" role="group" aria-label="Verkehrsmittel wählen">
+            <button
+              v-for="mode in TRAVEL_MODES"
+              :key="mode.id"
+              class="travel-mode-button"
+              :class="{ 'is-active': travelDraft.mode === mode.id }"
+              :aria-pressed="travelDraft.mode === mode.id"
+              type="button"
+              @click="travelDraft.mode = mode.id"
+            >
+              <font-awesome-icon :icon="mode.icon" aria-hidden="true" />
+              <span>{{ mode.label }}</span>
+            </button>
+          </div>
+        </div>
+
+        <div class="radius-value travel-duration-value" aria-live="polite">
+          <strong>{{ formatTravelDuration(travelDraft.maxMinutes) }}</strong>
+          <span>Maximale Anfahrtszeit ({{ getTravelModeMeta(travelDraft.mode).label }})</span>
+        </div>
+        <label class="radius-slider">
+          <span class="sr-only">Maximale Anfahrtszeit in Minuten</span>
+          <input
+            v-model.number="travelDraft.maxMinutes"
+            type="range"
+            :min="TRAVEL_MIN_MINUTES"
+            :max="TRAVEL_MAX_MINUTES"
+            step="5"
+            :style="{ '--radius-progress': travelMinutesProgress + '%' }"
+            :aria-valuetext="travelDraft.maxMinutes + ' Minuten'"
+          />
+          <span class="radius-slider-scale" aria-hidden="true"><span>{{ TRAVEL_MIN_MINUTES }} Min.</span><span>{{ TRAVEL_MAX_MINUTES }} Min.</span></span>
+        </label>
+
+        <p v-if="travelDraftError" class="radius-error" role="alert">
+          <font-awesome-icon :icon="['fas', 'triangle-exclamation']" aria-hidden="true" />
+          {{ travelDraftError }}
+        </p>
+
+        <p class="travel-attribution">
+          Geodaten © OpenStreetMap-Mitwirkende · Routing über OSRM, Transitous &amp; transport.rest
+        </p>
+
+        <button v-if="isTravelFilterActive" class="clear-filters radius-disable" type="button" @click="disableTravelFilter">
+          Anfahrtsfilter deaktivieren
+        </button>
+
+        <div class="sheet-actions">
+          <button class="secondary-action" type="button" @click="closeTravelFilterSheet">Abbrechen</button>
+          <button class="primary-action" type="button" :disabled="isTravelGeocoding" @click="applyTravelFilter">
+            <font-awesome-icon
+              :icon="isTravelGeocoding ? ['fas', 'spinner'] : getTravelModeMeta(travelDraft.mode).icon"
+              :class="{ 'is-spinning': isTravelGeocoding }"
+              aria-hidden="true"
+            />
+            {{ isTravelGeocoding ? 'Adresse wird gesucht …' : 'Anfahrt anwenden' }}
           </button>
         </div>
       </section>
@@ -869,6 +1183,7 @@
 
           <div class="detail-info-grid">
             <div><span class="detail-info-icon"><font-awesome-icon :icon="['fas', 'clock']" aria-hidden="true" /></span><span><small>Beginn</small><strong>{{ selectedGame.time }} Uhr</strong></span></div>
+            <div v-if="isTravelFilterActive && getGameTravelDisplay(selectedGame)"><span class="detail-info-icon"><font-awesome-icon :icon="activeTravelModeMeta.icon" aria-hidden="true" /></span><span><small>Anfahrt ({{ activeTravelModeMeta.label }})</small><strong>{{ getGameTravelDisplay(selectedGame) }}</strong></span></div>
             <div v-if="userLocation && Number.isFinite(selectedGame.distanceKm)"><span class="detail-info-icon"><font-awesome-icon :icon="['fas', 'route']" aria-hidden="true" /></span><span><small>Entfernung</small><strong>{{ selectedGame.distance }}</strong></span></div>
             <div><span class="detail-info-icon"><font-awesome-icon :icon="['fas', 'id-card']" aria-hidden="true" /></span><span><small>Lizenzstufe</small><span class="detail-license-chip">{{ selectedGame.license }}</span></span></div>
           </div>
@@ -933,15 +1248,60 @@ import {
   requestUserLocation
 } from '@/services/geolocation.service.js'
 import { compareGamesByDateVenueTime } from '@/utils/gameSorting.js'
+import {
+  LEAGUE_TYPE_OPTIONS,
+  WEEKDAY_OPTIONS,
+  detectLeagueType,
+  formatShortDate,
+  formatTimeSlotLabel,
+  getAvailableLicenseOptions,
+  getDateRangeForDateFilter,
+  isValidTimeSlot,
+  matchesDateFilter,
+  matchesExcludedTimeSlots,
+  matchesLeagueFilter,
+  matchesLeagueTypeFilter,
+  matchesLicenseFilter,
+  matchesTimeWindow,
+  matchesTravelTimeFilter,
+  needsClientSideFiltering
+} from '@/utils/gameFilters.js'
+import {
+  clearPersistedFilterState,
+  createDefaultFilterState,
+  loadPersistedFilterState,
+  savePersistedFilterState
+} from '@/utils/filterPersistence.js'
+import {
+  DEFAULT_MAX_TRAVEL_MINUTES,
+  DEFAULT_TRAVEL_MODE,
+  TRAVEL_MAX_MINUTES,
+  TRAVEL_MIN_MINUTES,
+  TRAVEL_MODES,
+  calculateTravelTimesForGames,
+  formatTravelDuration,
+  geocodeAddress,
+  getTravelModeMeta,
+  searchAddresses
+} from '@/services/travelTime.service.js'
 
 const THEME_STORAGE_KEY = 'srbasar-design-mvp-theme'
 const DEFAULT_SORT_BY = 'date'
 const DEFAULT_SORT_DIRECTION = 'ASC'
+const CLIENT_FETCH_LIMIT = 100
+const CLIENT_FETCH_MAX_PAGES = 10
 const githubFrontendUrl = import.meta.env.VITE_GITHUB_FRONTEND_URL || 'https://github.com/dirkdrutschmann/srbasar-frontend'
 const githubBackendUrl = import.meta.env.VITE_GITHUB_BACKEND_URL || 'https://github.com/dirkdrutschmann/srbasar-backend'
 const paypalSupportUrl = import.meta.env.VITE_PAYPAL_SUPPORT_URL || 'https://www.paypal.com/donate'
 
+const exclusionScopeOptions = [
+  { id: 'all', label: 'Täglich' },
+  { id: 'weekday', label: 'Wochentag' },
+  { id: 'date', label: 'Bestimmtes Datum' }
+]
+
 const quickFilters = [
+  { id: 'travel', label: 'Anfahrt', icon: ['fas', 'car'] },
   { id: 'nearby', label: 'In deiner Nähe', icon: ['fas', 'location-dot'] },
   { id: 'weekend', label: 'Dieses Wochenende', icon: ['fas', 'calendar-days'] },
   { id: 'lse', label: 'LSE', icon: ['fas', 'id-card'] },
@@ -951,9 +1311,33 @@ const quickFilters = [
 const filterDefinitions = [
   { id: 'source', label: 'Quelle', searchLabel: 'Quellen suchen', searchPlaceholder: 'Quelle suchen …' },
   { id: 'date', label: 'Termin', searchLabel: 'Termine suchen', searchPlaceholder: 'Termin suchen …' },
-  { id: 'league', label: 'Liga', searchLabel: 'Ligen suchen', searchPlaceholder: 'Liga suchen …' },
-  { id: 'venue', label: 'Hallen', multiple: true, searchLabel: 'Hallen suchen', searchPlaceholder: 'Halle suchen …' },
-  { id: 'license', label: 'Lizenzstufe', searchLabel: 'Lizenzstufen suchen', searchPlaceholder: 'Lizenzstufe suchen …' }
+  {
+    id: 'licenses',
+    label: 'Lizenzstufe',
+    multiple: true,
+    allLabel: 'Alle Lizenzstufen',
+    countLabel: 'Lizenzen',
+    searchLabel: 'Lizenzstufen suchen',
+    searchPlaceholder: 'Lizenzstufe suchen …'
+  },
+  {
+    id: 'leagues',
+    label: 'Liga',
+    multiple: true,
+    allLabel: 'Alle Ligen',
+    countLabel: 'Ligen',
+    searchLabel: 'Ligen suchen',
+    searchPlaceholder: 'Liga suchen …'
+  },
+  {
+    id: 'venue',
+    label: 'Hallen',
+    multiple: true,
+    allLabel: 'Alle Hallen',
+    countLabel: 'Hallen',
+    searchLabel: 'Hallen suchen',
+    searchPlaceholder: 'Halle suchen …'
+  }
 ]
 
 const tableColumns = [
@@ -963,7 +1347,8 @@ const tableColumns = [
   { id: 'homeTeam', label: 'Heimteam', sortKey: 'homeTeam', icon: ['fas', 'house'], sortable: true },
   { id: 'awayTeam', label: 'Gastteam', sortKey: 'awayTeam', icon: ['fas', 'plane-departure'], sortable: true },
   { id: 'license', label: 'Lizenz', sortKey: 'license', icon: ['fas', 'id-card'], sortable: true },
-  { id: 'distance', label: 'Entfernung', sortKey: 'distance', icon: ['fas', 'route'], sortable: true, locationOnly: true }
+  { id: 'distance', label: 'Entfernung', sortKey: 'distance', icon: ['fas', 'route'], sortable: true, locationOnly: true },
+  { id: 'travelTime', label: 'Anfahrt', sortKey: 'travelTime', icon: ['fas', 'car'], sortable: true, travelOnly: true }
 ]
 
 const mockGames = [
@@ -1068,24 +1453,12 @@ const mockGames = [
   }
 })
 
-const defaultFilters = {
-  source: 'Alle Quellen',
-  date: 'Alle Termine',
-  dateValue: '',
-  league: 'Alle Ligen',
-  venue: [],
-  license: 'Alle Lizenzstufen',
-  nearbyOnly: false,
-  atRiskOnly: false
-}
+const defaultFilters = createDefaultFilterState()
+const persistedInitialState = loadPersistedFilterState()
 
-function createDefaultFilters() {
-  return { ...defaultFilters, venue: [] }
-}
-
-const search = ref('')
-const sortBy = ref(DEFAULT_SORT_BY)
-const sortDirection = ref(DEFAULT_SORT_DIRECTION)
+const search = ref(persistedInitialState.search)
+const sortBy = ref(persistedInitialState.sortBy)
+const sortDirection = ref(persistedInitialState.sortDirection)
 const viewMode = ref('list')
 const isTableViewAvailable = ref(true)
 const effectiveViewMode = computed(() => isTableViewAvailable.value ? viewMode.value : 'cards')
@@ -1095,6 +1468,7 @@ const liveApiStatus = ref('idle')
 const liveApiError = ref('')
 const liveGames = ref([])
 const livePagination = ref({ totalItems: 0 })
+const isClientPaginated = ref(false)
 const PAGE_SIZE = 20
 const currentPage = ref(1)
 const liveAvailableFilters = ref({})
@@ -1123,14 +1497,53 @@ let countdownDeadline = 0
 const geolocationStatus = ref('idle')
 const geolocationError = ref('')
 const userLocation = ref(null)
-const filters = reactive(createDefaultFilters())
+const filters = reactive(persistedInitialState.filters)
 const theme = ref(getInitialTheme())
 const RADIUS_MIN_KM = 1
 const RADIUS_MAX_KM = 100
-const selectedRadiusKm = ref(25)
+const selectedRadiusKm = ref(persistedInitialState.selectedRadiusKm)
 const radiusDraftKm = ref(selectedRadiusKm.value)
 const isRadiusPickerOpen = ref(false)
-const visibleTableColumns = computed(() => tableColumns.filter((column) => !column.locationOnly || userLocation.value))
+
+// Time exclusion draft state
+const exclusionDraft = reactive({
+  scope: 'all',
+  weekday: 6,
+  date: '',
+  from: '',
+  to: ''
+})
+
+// Travel time sheet & routing state
+const isTravelSheetOpen = ref(false)
+const travelDraft = reactive({
+  address: filters.travelFilter.address,
+  origin: filters.travelFilter.origin ? { ...filters.travelFilter.origin } : null,
+  mode: filters.travelFilter.mode || DEFAULT_TRAVEL_MODE,
+  maxMinutes: filters.travelFilter.maxMinutes || DEFAULT_MAX_TRAVEL_MINUTES
+})
+const travelAddressSuggestions = ref([])
+const isTravelGeocoding = ref(false)
+const travelDraftError = ref('')
+const travelResultsMap = ref(new Map())
+const travelState = reactive({
+  loading: false,
+  completed: 0,
+  total: 0,
+  notice: ''
+})
+let travelSuggestTimer = null
+let travelSuggestController = null
+let travelRoutingController = null
+let travelRoutingSequence = 0
+
+const isTravelFilterActive = computed(() => Boolean(filters.travelFilter.enabled && filters.travelFilter.origin))
+const activeTravelModeMeta = computed(() => getTravelModeMeta(filters.travelFilter.mode))
+const visibleTableColumns = computed(() => (
+  tableColumns
+    .filter((column) => (!column.locationOnly || userLocation.value) && (!column.travelOnly || isTravelFilterActive.value))
+    .map((column) => column.id === 'travelTime' ? { ...column, icon: activeTravelModeMeta.value.icon } : column)
+))
 const todayDateInputValue = getDateInputValue(new Date())
 const calendarMonth = ref(new Date(new Date().getFullYear(), new Date().getMonth(), 1))
 const calendarWeekdays = ['Mo', 'Di', 'Mi', 'Do', 'Fr', 'Sa', 'So']
@@ -1148,19 +1561,42 @@ const lseCount = computed(() => dataSourceMode.value === 'live'
   : mockGames.filter((game) => game.license === 'LSE').length
 )
 const hasAtRiskGames = computed(() => atRiskCount.value > 0)
-const isLseFilterActive = computed(() => filters.license === 'LSE')
+const isLseFilterActive = computed(() => filters.licenses.includes('LSE'))
 const hasLseGames = computed(() => (
   lseCount.value > 0
-  && (filters.license === defaultFilters.license || isLseFilterActive.value)
+  && (!filters.licenses.length || isLseFilterActive.value)
 ))
 const showBallersClubFilter = computed(() => Boolean(ballersState.value.available) || filters.source === 'Ballers Club')
 const showBallersStatus = computed(() => liveApiStatus.value === 'success' && filters.source !== 'TeamSL')
 const isBallersClubFilterActive = computed(() => filters.source === 'Ballers Club')
-const visibleQuickFilters = computed(() => quickFilters.filter((filter) => (
-  filter.id !== 'atRisk' && filter.id !== 'lse'
-    || (filter.id === 'atRisk' && (hasAtRiskGames.value || filters.atRiskOnly))
-    || (filter.id === 'lse' && (hasLseGames.value || isLseFilterActive.value))
-)))
+const visibleQuickFilters = computed(() => quickFilters
+  .filter((filter) => (
+    filter.id !== 'atRisk' && filter.id !== 'lse'
+      || (filter.id === 'atRisk' && (hasAtRiskGames.value || filters.atRiskOnly))
+      || (filter.id === 'lse' && (hasLseGames.value || isLseFilterActive.value))
+  ))
+  .map((filter) => (
+    filter.id === 'travel'
+      ? { ...filter, icon: activeTravelModeMeta.value.icon }
+      : filter
+  ))
+)
+
+const allAvailableLeagues = computed(() => {
+  const games = currentGames.value
+  const apiFilters = liveAvailableFilters.value || {}
+  const raw = dataSourceMode.value === 'live' && Array.isArray(apiFilters.ligaName)
+    ? apiFilters.ligaName
+    : games.map((game) => game.league)
+  return [...new Set(raw.filter(Boolean))].sort((a, b) => a.localeCompare(b, 'de'))
+})
+
+const availableLeagueTypes = computed(() => {
+  const presentTypes = new Set(allAvailableLeagues.value.map((league) => detectLeagueType(league)))
+  return LEAGUE_TYPE_OPTIONS.filter((type) => (
+    type !== 'Sonstige' || presentTypes.has('Sonstige') || filters.leagueTypes.includes('Sonstige')
+  ))
+})
 
 const filterOptions = computed(() => {
   const games = currentGames.value
@@ -1170,13 +1606,35 @@ const filterOptions = computed(() => {
     ? apiFilters[key]
     : fallbackValues
 
+  const rawLeagues = allAvailableLeagues.value
+  const scopedLeagues = filters.leagueTypes.length
+    ? rawLeagues.filter((league) => filters.leagueTypes.includes(detectLeagueType(league)) || filters.leagues.includes(league))
+    : rawLeagues
+
+  const rawLicenses = liveOptions('srLizenz', games.map((game) => game.license))
+  const normalizedLicenses = getAvailableLicenseOptions([...rawLicenses, ...filters.licenses])
+
   return {
-    date: ['Alle Termine', 'Diese Woche', 'Dieses Wochenende', 'Nächste Woche', 'Bestimmtes Datum'],
+    date: ['Alle Termine', 'Heute', 'Diese Woche', 'Dieses Wochenende', 'Nächste Woche', 'Bestimmtes Datum', 'Datumsbereich'],
     source: ['Alle Quellen', 'TeamSL', ...(showBallersClubFilter.value ? ['Ballers Club'] : [])],
-    league: ['Alle Ligen', ...uniqueValues(liveOptions('ligaName', games.map((game) => game.league)))],
+    leagues: scopedLeagues,
     venue: uniqueValues(liveOptions('spielfeldName', games.map((game) => game.venue))),
-    license: ['Alle Lizenzstufen', ...uniqueValues(liveOptions('srLizenz', games.map((game) => game.license)))]
+    licenses: normalizedLicenses
   }
+})
+
+const canAddExclusionSlot = computed(() => isValidTimeSlot(exclusionDraft))
+
+const travelMinutesProgress = computed(() => (
+  Math.max(0, Math.min(100, ((travelDraft.maxMinutes - TRAVEL_MIN_MINUTES) / (TRAVEL_MAX_MINUTES - TRAVEL_MIN_MINUTES)) * 100))
+))
+
+const travelFilterSummaryText = computed(() => {
+  if (!isTravelFilterActive.value) return 'Startadresse, Verkehrsmittel & max. Fahrzeit wählen'
+  const modeLabel = activeTravelModeMeta.value.label
+  const durationLabel = formatTravelDuration(filters.travelFilter.maxMinutes)
+  const originLabel = filters.travelFilter.origin?.label || filters.travelFilter.address
+  return `${modeLabel} · ≤ ${durationLabel}${originLabel ? ' ab ' + originLabel : ''} · ändern`
 })
 
 const isLocationBusy = computed(() => geolocationStatus.value === 'requesting')
@@ -1224,6 +1682,17 @@ const filterDropdownMenuStyle = computed(() => ({
   '--filter-dropdown-max-height': filterDropdownPosition.maxHeight + 'px'
 }))
 
+function getGameTravelEntry(game) {
+  if (!game) return null
+  return travelResultsMap.value.get(game.id) || null
+}
+
+function getGameTravelDisplay(game) {
+  const entry = getGameTravelEntry(game)
+  if (!entry || !Number.isFinite(entry.durationMinutes)) return ''
+  return formatTravelDuration(entry.durationMinutes, { estimated: Boolean(entry.estimated) })
+}
+
 function compareDateAndVenue(firstGame, secondGame) {
   return compareGamesByDateVenueTime(firstGame, secondGame)
 }
@@ -1235,7 +1704,11 @@ function compareGames(firstGame, secondGame) {
 
   let primaryDifference = 0
 
-  if (sortBy.value === 'distance' && userLocation.value) {
+  if (sortBy.value === 'travelTime' && isTravelFilterActive.value) {
+    const firstMinutes = getGameTravelEntry(firstGame)?.durationMinutes ?? Number.POSITIVE_INFINITY
+    const secondMinutes = getGameTravelEntry(secondGame)?.durationMinutes ?? Number.POSITIVE_INFINITY
+    primaryDifference = firstMinutes - secondMinutes
+  } else if (sortBy.value === 'distance' && userLocation.value) {
     primaryDifference = (firstGame.distanceKm ?? Number.POSITIVE_INFINITY) - (secondGame.distanceKm ?? Number.POSITIVE_INFINITY)
   } else if (sortBy.value === 'league') {
     primaryDifference = String(firstGame.league || '').localeCompare(String(secondGame.league || ''), 'de-DE', {
@@ -1270,34 +1743,49 @@ function compareGames(firstGame, secondGame) {
   return (primaryDifference * direction) || compareDateAndVenue(firstGame, secondGame)
 }
 
-const filteredGames = computed(() => {
-  if (dataSourceMode.value === 'live') return liveGames.value
+const preTravelFilteredGames = computed(() => {
+  const sourceList = dataSourceMode.value === 'live' ? liveGames.value : mockGames
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value) return sourceList
 
   const searchTerm = search.value.trim().toLowerCase()
-  const results = mockGames.filter((game) => {
-    const searchableContent = [game.homeTeam, game.awayTeam, game.venue, game.city, game.league].join(' ').toLowerCase()
-    const matchesSearch = !searchTerm || searchableContent.includes(searchTerm)
-    const matchesDate = filters.date === defaultFilters.date
-      || (filters.date === 'Bestimmtes Datum' && (!filters.dateValue || getDateInputValue(new Date(game.date)) === filters.dateValue))
-      || game.dateGroup === filters.date
-    const matchesLeague = filters.league === defaultFilters.league || game.league === filters.league
-    const matchesVenue = !filters.venue.length || filters.venue.includes(game.venue)
-    const matchesLicense = filters.license === defaultFilters.license || game.license === filters.license
-    const matchesNearby = !filters.nearbyOnly || (
-      Number.isFinite(game.distanceKm)
-        ? game.distanceKm <= selectedRadiusKm.value
-        : game.nearby
-    )
+  return sourceList.filter((game) => {
+    if (dataSourceMode.value !== 'live') {
+      const searchableContent = [game.homeTeam, game.awayTeam, game.venue, game.city, game.league].join(' ').toLowerCase()
+      if (searchTerm && !searchableContent.includes(searchTerm)) return false
+      if (!matchesDateFilter(game, filters)) return false
+      if (filters.venue.length && !filters.venue.includes(game.venue)) return false
+      if (filters.nearbyOnly && !(Number.isFinite(game.distanceKm) ? game.distanceKm <= selectedRadiusKm.value : game.nearby)) {
+        return false
+      }
+      if (filters.atRiskOnly && !game.isAtRisk) return false
+    }
 
-    const matchesRisk = !filters.atRiskOnly || game.isAtRisk
-    return matchesSearch && matchesDate && matchesLeague && matchesVenue && matchesLicense && matchesNearby && matchesRisk
+    if (!matchesLeagueTypeFilter(game, filters.leagueTypes)) return false
+    if (!matchesLeagueFilter(game, filters.leagues)) return false
+    if (!matchesLicenseFilter(game, filters.licenses)) return false
+    if (!matchesTimeWindow(game, filters.timeFrom, filters.timeTo)) return false
+    if (!matchesExcludedTimeSlots(game, filters.excludedTimeSlots)) return false
+    return true
+  })
+})
+
+const filteredGames = computed(() => {
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value) {
+    return [...liveGames.value].sort(compareGames)
+  }
+
+  const results = preTravelFilteredGames.value.filter((game) => {
+    if (!isTravelFilterActive.value) return true
+    return matchesTravelTimeFilter(getGameTravelEntry(game), filters.travelFilter, {
+      includePending: travelState.loading
+    })
   })
 
   return [...results].sort(compareGames)
 })
 
 const resultCount = computed(() => {
-  if (dataSourceMode.value === 'live' && Number.isFinite(Number(livePagination.value?.totalItems))) {
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value && Number.isFinite(Number(livePagination.value?.totalItems))) {
     return Number(livePagination.value.totalItems)
   }
 
@@ -1305,7 +1793,7 @@ const resultCount = computed(() => {
 })
 
 const totalPages = computed(() => {
-  if (dataSourceMode.value === 'live') {
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value) {
     const serverTotalPages = Number(livePagination.value?.totalPages)
     if (Number.isInteger(serverTotalPages) && serverTotalPages > 0) return serverTotalPages
   }
@@ -1314,7 +1802,9 @@ const totalPages = computed(() => {
 })
 
 const visibleGames = computed(() => {
-  if (dataSourceMode.value === 'live') return [...liveGames.value].sort(compareGames)
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value) {
+    return [...liveGames.value].sort(compareGames)
+  }
 
   const startIndex = (currentPage.value - 1) * PAGE_SIZE
   return filteredGames.value.slice(startIndex, startIndex + PAGE_SIZE)
@@ -1353,23 +1843,29 @@ const paginationItems = computed(() => {
   return items
 })
 
-const liveQueryState = computed(() => ({
-  source: filters.source,
-  search: search.value.trim(),
-  date: filters.date,
-  dateValue: filters.dateValue,
-  league: filters.league,
-  venue: [...filters.venue],
-  license: filters.license,
-  nearbyOnly: filters.nearbyOnly,
-  atRiskOnly: filters.atRiskOnly,
-  radiusKm: selectedRadiusKm.value,
-  location: userLocation.value
-    ? [userLocation.value.latitude, userLocation.value.longitude]
-    : null,
-  sortBy: sortBy.value,
-  sortDirection: sortDirection.value
-}))
+const liveQueryState = computed(() => {
+  const clientMode = needsClientSideFiltering(filters, sortBy.value)
+  return {
+    clientMode,
+    source: filters.source,
+    search: search.value.trim(),
+    date: filters.date,
+    dateValue: filters.dateValue,
+    dateFrom: filters.dateFrom,
+    dateTo: filters.dateTo,
+    leagues: filters.leagues.every((league) => !league.includes(',')) ? [...filters.leagues] : [],
+    venue: [...filters.venue],
+    licenses: filters.licenses.length === 1 && filters.licenses[0] === 'LSE' ? ['LSE'] : [],
+    nearbyOnly: filters.nearbyOnly,
+    atRiskOnly: filters.atRiskOnly,
+    radiusKm: selectedRadiusKm.value,
+    location: userLocation.value
+      ? [userLocation.value.latitude, userLocation.value.longitude]
+      : null,
+    sortBy: clientMode ? 'client' : sortBy.value,
+    sortDirection: clientMode ? 'client' : sortDirection.value
+  }
+})
 
 watch(liveQueryState, () => {
   currentPage.value = 1
@@ -1381,6 +1877,55 @@ watch(liveQueryState, () => {
     loadLiveGames()
   }, 250)
 }, { deep: true })
+
+watch(
+  () => ({
+    search: search.value,
+    filters,
+    selectedRadiusKm: selectedRadiusKm.value,
+    sortBy: sortBy.value,
+    sortDirection: sortDirection.value
+  }),
+  (state) => {
+    savePersistedFilterState(state)
+  },
+  { deep: true }
+)
+
+watch(
+  () => ({
+    enabled: filters.travelFilter.enabled,
+    originLat: filters.travelFilter.origin?.latitude ?? null,
+    originLon: filters.travelFilter.origin?.longitude ?? null,
+    mode: filters.travelFilter.mode,
+    maxMinutes: filters.travelFilter.maxMinutes,
+    gameIds: preTravelFilteredGames.value.map((game) => game.id).join('|')
+  }),
+  () => {
+    recalculateTravelTimes()
+  }
+)
+
+watch(totalPages, (nextTotalPages) => {
+  if (currentPage.value > nextTotalPages) {
+    currentPage.value = nextTotalPages
+  }
+})
+
+watch(
+  () => [
+    filters.leagueTypes.join('|'),
+    filters.leagues.join('|'),
+    filters.licenses.join('|'),
+    filters.timeFrom,
+    filters.timeTo,
+    filters.excludedTimeSlots.length,
+    filters.travelFilter.maxMinutes
+  ],
+  () => {
+    currentPage.value = 1
+  }
+)
 
 watch(openFilterDropdown, async (filterId) => {
   removeFilterDropdownViewportListeners()
@@ -1395,21 +1940,64 @@ watch(openFilterDropdown, async (filterId) => {
 const activeFilterLabels = computed(() => {
   const labels = []
   if (filters.date !== defaultFilters.date) {
+    let dateLabel = filters.date
+    if (filters.date === 'Bestimmtes Datum' && filters.dateValue) {
+      dateLabel = formatDisplayDate(filters.dateValue)
+    } else if (filters.date === 'Datumsbereich' && (filters.dateFrom || filters.dateTo)) {
+      if (filters.dateFrom && filters.dateTo) {
+        dateLabel = `${formatShortDate(filters.dateFrom)} – ${formatShortDate(filters.dateTo)}`
+      } else if (filters.dateFrom) {
+        dateLabel = `Ab ${formatShortDate(filters.dateFrom)}`
+      } else {
+        dateLabel = `Bis ${formatShortDate(filters.dateTo)}`
+      }
+    }
+    labels.push({ key: 'date', label: dateLabel })
+  }
+  if (filters.timeFrom || filters.timeTo) {
+    const timeLabel = filters.timeFrom && filters.timeTo
+      ? `${filters.timeFrom}–${filters.timeTo} Uhr`
+      : filters.timeFrom
+        ? `Ab ${filters.timeFrom} Uhr`
+        : `Bis ${filters.timeTo} Uhr`
+    labels.push({ key: 'timeWindow', label: timeLabel })
+  }
+  for (const slot of filters.excludedTimeSlots) {
     labels.push({
-      key: 'date',
-      label: filters.date === 'Bestimmtes Datum' && filters.dateValue
-        ? formatDisplayDate(filters.dateValue)
-        : filters.date
+      key: 'excludeSlot:' + slot.id,
+      label: 'Ohne: ' + formatTimeSlotLabel(slot)
     })
   }
-  if (filters.league !== defaultFilters.league) labels.push({ key: 'league', label: filters.league })
+  if (filters.leagueTypes.length) {
+    labels.push({
+      key: 'leagueTypes',
+      label: filters.leagueTypes.length === 1 ? filters.leagueTypes[0] : filters.leagueTypes.length + ' Spielklassen'
+    })
+  }
+  if (filters.leagues.length) {
+    labels.push({
+      key: 'leagues',
+      label: filters.leagues.length === 1 ? filters.leagues[0] : filters.leagues.length + ' Ligen'
+    })
+  }
   if (filters.venue.length) {
     labels.push({
       key: 'venue',
       label: filters.venue.length === 1 ? filters.venue[0] : filters.venue.length + ' Hallen'
     })
   }
-  if (filters.license !== defaultFilters.license) labels.push({ key: 'license', label: filters.license })
+  if (filters.licenses.length) {
+    labels.push({
+      key: 'licenses',
+      label: filters.licenses.length <= 2 ? filters.licenses.join(', ') : filters.licenses.length + ' Lizenzen'
+    })
+  }
+  if (isTravelFilterActive.value) {
+    labels.push({
+      key: 'travel',
+      label: `${activeTravelModeMeta.value.label} ≤ ${formatTravelDuration(filters.travelFilter.maxMinutes)}`
+    })
+  }
   if (filters.nearbyOnly) labels.push({ key: 'nearbyOnly', label: 'In deiner Nähe · ' + selectedRadiusKm.value + ' km' })
   if (filters.atRiskOnly) labels.push({ key: 'atRiskOnly', label: 'Ausfall bedroht' })
   if (filters.source !== defaultFilters.source) labels.push({ key: 'source', label: filters.source })
@@ -1546,46 +2134,7 @@ function addDays(date, days) {
 }
 
 function getDateRangeForServer() {
-  if (filters.date === defaultFilters.date) return {}
-
-  if (filters.date === 'Bestimmtes Datum') {
-    return filters.dateValue
-      ? { date: filters.dateValue }
-      : {}
-  }
-
-  const today = new Date()
-  const todayStart = new Date(today.getFullYear(), today.getMonth(), today.getDate())
-
-  if (filters.date === 'Später') {
-    return { dateFrom: getDateInputValue(addDays(todayStart, 14)) }
-  }
-
-  if (filters.date === 'Nächste Woche') {
-    return {
-      dateFrom: getDateInputValue(addDays(todayStart, 7)),
-      dateTo: getDateInputValue(addDays(todayStart, 13))
-    }
-  }
-
-  if (filters.date === 'Dieses Wochenende') {
-    const dayOfWeek = todayStart.getDay()
-    const weekendStart = dayOfWeek === 6
-      ? addDays(todayStart, -1)
-      : dayOfWeek === 0
-        ? todayStart
-        : addDays(todayStart, (5 - dayOfWeek + 7) % 7)
-
-    return {
-      dateFrom: getDateInputValue(weekendStart),
-      dateTo: getDateInputValue(addDays(weekendStart, dayOfWeek === 0 ? 0 : 2))
-    }
-  }
-
-  return {
-    dateFrom: getDateInputValue(todayStart),
-    dateTo: getDateInputValue(addDays(todayStart, 6))
-  }
+  return getDateRangeForDateFilter(filters)
 }
 
 function getLiveSortField() {
@@ -1604,18 +2153,20 @@ function getLiveQueryParams() {
   const params = {
     source: { TeamSL: 'team-sl', 'Ballers Club': 'ballers-club' }[filters.source] || 'all',
     ...getDateRangeForServer(),
-    sortBy: userLocation.value || sortBy.value !== 'distance' ? getLiveSortField() : 'spieldatum',
+    sortBy: (userLocation.value || sortBy.value !== 'distance') && sortBy.value !== 'travelTime'
+      ? getLiveSortField()
+      : 'spieldatum',
     sortOrder: sortDirection.value
   }
 
   const searchTerm = search.value.trim()
   if (searchTerm) params.search = searchTerm
-  if (filters.league !== defaultFilters.league) params.ligaName = filters.league
+  if (filters.leagues.length && filters.leagues.every((league) => !league.includes(','))) {
+    params.ligaNames = filters.leagues.join(',')
+  }
   if (filters.venue.length) params.spielfeldNames = filters.venue.join(',')
-  if (filters.license === 'LSE') {
+  if (filters.licenses.length === 1 && filters.licenses[0] === 'LSE') {
     params.srLizenzen = 'LSE'
-  } else if (filters.license !== defaultFilters.license) {
-    params.srLizenz = filters.license
   }
   if (filters.atRiskOnly) params.atRiskOnly = true
 
@@ -1675,10 +2226,7 @@ function getStartsIn(date) {
 }
 
 function getGameType(game) {
-  const league = String(game.ligaName || '').toLowerCase()
-  if (league.includes('damen') || league.includes('mädchen')) return 'Damen'
-  if (league.includes('u1') || league.includes('jugend') || league.includes('junior')) return 'Jugend'
-  return 'Herren'
+  return detectLeagueType(game.ligaName || game.tournamentType)
 }
 
 function getLiveCoordinates(game) {
@@ -1755,26 +2303,57 @@ async function loadLiveGames() {
   liveApiError.value = ''
   previewMode.value = 'loading'
   const requestSequence = ++liveRequestSequence
+  const useClientPagination = needsClientSideFiltering(filters, sortBy.value)
 
   try {
-    const response = await GamesService.getSpieleOrThrow({
-      page: currentPage.value,
-      limit: PAGE_SIZE,
-      ...getLiveQueryParams()
-    })
+    const baseQueryParams = getLiveQueryParams()
+    let allSourceGames = []
+    let firstPayload = {}
 
-    if (requestSequence !== liveRequestSequence) return
+    if (useClientPagination) {
+      for (let page = 1; page <= CLIENT_FETCH_MAX_PAGES; page += 1) {
+        const response = await GamesService.getSpieleOrThrow({
+          page,
+          limit: CLIENT_FETCH_LIMIT,
+          ...baseQueryParams
+        })
 
-    if (!response?.success) {
-      throw new Error(response?.error || 'Die Live-API hat keine gültige Antwort geliefert.')
+        if (requestSequence !== liveRequestSequence) return
+
+        if (!response?.success) {
+          throw new Error(response?.error || 'Die Live-API hat keine gültige Antwort geliefert.')
+        }
+
+        const payload = response.data || {}
+        if (page === 1) firstPayload = payload
+        const pageGames = Array.isArray(payload.spiele) ? payload.spiele : []
+        allSourceGames = allSourceGames.concat(pageGames)
+
+        const totalServerPages = Number(payload.pagination?.totalPages) || 1
+        if (page >= totalServerPages || pageGames.length < CLIENT_FETCH_LIMIT) break
+      }
+    } else {
+      const response = await GamesService.getSpieleOrThrow({
+        page: currentPage.value,
+        limit: PAGE_SIZE,
+        ...baseQueryParams
+      })
+
+      if (requestSequence !== liveRequestSequence) return
+
+      if (!response?.success) {
+        throw new Error(response?.error || 'Die Live-API hat keine gültige Antwort geliefert.')
+      }
+
+      firstPayload = response.data || {}
+      allSourceGames = Array.isArray(firstPayload.spiele) ? firstPayload.spiele : []
     }
 
-    const payload = response.data || {}
-    const sourceGames = Array.isArray(payload.spiele) ? payload.spiele : []
-    liveGames.value = sourceGames.map(normalizeLiveGame).filter(Boolean)
-    livePagination.value = payload.pagination || { totalItems: sourceGames.length }
-    liveAvailableFilters.value = payload.availableFilters || {}
-    ballersState.value = payload.sources?.ballersClub || { available: false, contact: null }
+    isClientPaginated.value = useClientPagination
+    liveGames.value = allSourceGames.map(normalizeLiveGame).filter(Boolean)
+    livePagination.value = firstPayload.pagination || { totalItems: allSourceGames.length }
+    liveAvailableFilters.value = firstPayload.availableFilters || {}
+    ballersState.value = firstPayload.sources?.ballersClub || { available: false, contact: null }
     for (const selected of [selectedBallersGame, selectedBallersApplicationGame]) {
       if (!selected.value) continue
       const updated = liveGames.value.find(game => game.id === selected.value.id)
@@ -1782,9 +2361,6 @@ async function loadLiveGames() {
     }
     if (filters.atRiskOnly && liveAvailableFilters.value.atRiskCount === 0) {
       filters.atRiskOnly = false
-    }
-    if (filters.license === 'LSE' && Number(liveAvailableFilters.value.lseCount) === 0) {
-      filters.license = defaultFilters.license
     }
     liveApiStatus.value = 'success'
     previewMode.value = 'success'
@@ -1799,6 +2375,228 @@ async function loadLiveGames() {
       : error?.message || 'Die Live-API ist momentan nicht erreichbar.'
     previewMode.value = 'error'
   }
+}
+
+async function recalculateTravelTimes() {
+  if (travelRoutingController) {
+    travelRoutingController.abort()
+    travelRoutingController = null
+  }
+
+  if (!isTravelFilterActive.value) {
+    travelState.loading = false
+    travelState.completed = 0
+    travelState.total = 0
+    travelState.notice = ''
+    travelResultsMap.value = new Map()
+    return
+  }
+
+  const candidateGames = preTravelFilteredGames.value
+  if (!candidateGames.length) {
+    travelState.loading = false
+    travelState.completed = 0
+    travelState.total = 0
+    travelState.notice = ''
+    travelResultsMap.value = new Map()
+    return
+  }
+
+  const sequence = ++travelRoutingSequence
+  const controller = new AbortController()
+  travelRoutingController = controller
+  travelState.loading = true
+  travelState.completed = 0
+  travelState.total = 0
+  travelState.notice = ''
+
+  try {
+    const outcome = await calculateTravelTimesForGames({
+      origin: filters.travelFilter.origin,
+      games: candidateGames,
+      mode: filters.travelFilter.mode,
+      maxMinutes: filters.travelFilter.maxMinutes,
+      signal: controller.signal,
+      onProgress: ({ completed, total, results }) => {
+        if (sequence !== travelRoutingSequence) return
+        travelState.completed = completed
+        travelState.total = total
+        travelResultsMap.value = results
+      }
+    })
+
+    if (sequence !== travelRoutingSequence) return
+    travelResultsMap.value = outcome.results
+
+    const notices = []
+    if (outcome.rateLimited) {
+      notices.push('Routing-Dienst vorübergehend ausgelastet – fehlende Fahrzeiten sind geschätzt (~).')
+    } else if (outcome.estimatedCount > 0) {
+      notices.push('Einige Anfahrtszeiten wurden geschätzt (~).')
+    }
+    if (outcome.unresolvedCount > 0) {
+      notices.push(
+        outcome.unresolvedCount === 1
+          ? '1 Spiel ohne ermittelbare Hallenadresse ausgeblendet.'
+          : `${outcome.unresolvedCount} Spiele ohne ermittelbare Hallenadresse ausgeblendet.`
+      )
+    }
+    travelState.notice = notices.join(' ')
+  } catch (error) {
+    if (error?.name === 'AbortError' || sequence !== travelRoutingSequence) return
+    travelState.notice = 'Anfahrtszeiten konnten momentan nicht vollständig berechnet werden.'
+  } finally {
+    if (sequence === travelRoutingSequence) {
+      travelState.loading = false
+      travelRoutingController = null
+    }
+  }
+}
+
+function openTravelFilterSheet() {
+  travelDraft.address = filters.travelFilter.address
+  travelDraft.origin = filters.travelFilter.origin ? { ...filters.travelFilter.origin } : null
+  travelDraft.mode = filters.travelFilter.mode || DEFAULT_TRAVEL_MODE
+  travelDraft.maxMinutes = filters.travelFilter.maxMinutes || DEFAULT_MAX_TRAVEL_MINUTES
+  travelAddressSuggestions.value = []
+  travelDraftError.value = ''
+  closeFilterSheet()
+  isTravelSheetOpen.value = true
+}
+
+function closeTravelFilterSheet() {
+  isTravelSheetOpen.value = false
+  travelAddressSuggestions.value = []
+  if (travelSuggestTimer) {
+    window.clearTimeout(travelSuggestTimer)
+    travelSuggestTimer = null
+  }
+  if (travelSuggestController) {
+    travelSuggestController.abort()
+    travelSuggestController = null
+  }
+}
+
+function clearTravelDraftAddress() {
+  travelDraft.address = ''
+  travelDraft.origin = null
+  travelAddressSuggestions.value = []
+  travelDraftError.value = ''
+}
+
+function onTravelAddressInput() {
+  travelDraftError.value = ''
+  travelDraft.origin = null
+  const query = travelDraft.address.trim()
+
+  if (travelSuggestTimer) {
+    window.clearTimeout(travelSuggestTimer)
+    travelSuggestTimer = null
+  }
+  if (travelSuggestController) {
+    travelSuggestController.abort()
+    travelSuggestController = null
+  }
+
+  if (query.length < 3) {
+    travelAddressSuggestions.value = []
+    return
+  }
+
+  travelSuggestTimer = window.setTimeout(async () => {
+    const controller = new AbortController()
+    travelSuggestController = controller
+    try {
+      const suggestions = await searchAddresses(query, { limit: 5, signal: controller.signal })
+      if (travelSuggestController === controller) {
+        travelAddressSuggestions.value = suggestions
+      }
+    } catch (error) {
+      if (error?.name !== 'AbortError') {
+        travelAddressSuggestions.value = []
+      }
+    }
+  }, 350)
+}
+
+function selectTravelSuggestion(suggestion) {
+  travelDraft.address = suggestion.label
+  travelDraft.origin = {
+    latitude: suggestion.latitude,
+    longitude: suggestion.longitude,
+    label: suggestion.label
+  }
+  travelAddressSuggestions.value = []
+  travelDraftError.value = ''
+}
+
+async function useCurrentLocationForTravel() {
+  if (isTravelGeocoding.value) return
+  travelDraftError.value = ''
+  isTravelGeocoding.value = true
+  try {
+    const coords = userLocation.value || await requestUserLocation()
+    userLocation.value = coords
+    travelDraft.address = 'Aktueller Standort'
+    travelDraft.origin = {
+      latitude: coords.latitude,
+      longitude: coords.longitude,
+      label: 'Aktueller Standort'
+    }
+    travelAddressSuggestions.value = []
+  } catch (error) {
+    travelDraftError.value = error?.message || 'Der Standort konnte nicht ermittelt werden.'
+  } finally {
+    isTravelGeocoding.value = false
+  }
+}
+
+async function applyTravelFilter() {
+  if (isTravelGeocoding.value) return
+  travelDraftError.value = ''
+
+  let resolvedOrigin = travelDraft.origin
+  if (!resolvedOrigin) {
+    const query = travelDraft.address.trim()
+    if (!query) {
+      travelDraftError.value = 'Bitte gib eine Startadresse ein oder nutze deinen aktuellen Standort.'
+      return
+    }
+
+    isTravelGeocoding.value = true
+    try {
+      const geocoded = await geocodeAddress(query)
+      if (!geocoded) {
+        travelDraftError.value = 'Adresse konnte nicht gefunden werden. Bitte prüfe die Eingabe (z. B. Straße, PLZ oder Ort).'
+        return
+      }
+      resolvedOrigin = {
+        latitude: geocoded.latitude,
+        longitude: geocoded.longitude,
+        label: geocoded.label
+      }
+      travelDraft.address = geocoded.label
+      travelDraft.origin = resolvedOrigin
+    } catch (error) {
+      travelDraftError.value = error?.message || 'Adresssuche fehlgeschlagen. Bitte versuche es erneut.'
+      return
+    } finally {
+      isTravelGeocoding.value = false
+    }
+  }
+
+  filters.travelFilter.address = travelDraft.address.trim() || resolvedOrigin.label
+  filters.travelFilter.origin = { ...resolvedOrigin }
+  filters.travelFilter.mode = travelDraft.mode
+  filters.travelFilter.maxMinutes = travelDraft.maxMinutes
+  filters.travelFilter.enabled = true
+  closeTravelFilterSheet()
+}
+
+function disableTravelFilter() {
+  filters.travelFilter.enabled = false
+  if (sortBy.value === 'travelTime') sortBy.value = DEFAULT_SORT_BY
+  closeTravelFilterSheet()
 }
 
 async function requestNearbyLocation() {
@@ -1854,6 +2652,9 @@ function toggleTheme() {
 }
 
 function getQuickFilterLabel(filter) {
+  if (filter.id === 'travel' && isTravelFilterActive.value) {
+    return `${activeTravelModeMeta.value.label} · ≤ ${formatTravelDuration(filters.travelFilter.maxMinutes)}`
+  }
   if (filter.id === 'nearby' && filters.nearbyOnly) return filter.label + ' · ' + selectedRadiusKm.value + ' km'
   return filter.label
 }
@@ -1903,18 +2704,40 @@ function removeFilterDropdownViewportListeners() {
   window.removeEventListener('scroll', updateFilterDropdownPosition, true)
 }
 
+const MULTI_FILTER_IDS = new Set(['venue', 'leagues', 'licenses'])
+
 function isFilterDefault(filterId) {
-  if (filterId === 'venue') return !filters.venue.length
+  if (MULTI_FILTER_IDS.has(filterId)) return !filters[filterId].length
   return filters[filterId] === defaultFilters[filterId]
+}
+
+function getMultiFilterSelectionCount(filterId) {
+  return MULTI_FILTER_IDS.has(filterId) ? filters[filterId].length : 0
 }
 
 function getFilterDisplayLabel(filterId) {
   if (filterId === 'date' && filters.date === 'Bestimmtes Datum' && filters.dateValue) {
     return formatDisplayDate(filters.dateValue)
   }
+  if (filterId === 'date' && filters.date === 'Datumsbereich' && (filters.dateFrom || filters.dateTo)) {
+    if (filters.dateFrom && filters.dateTo) {
+      return `${formatShortDate(filters.dateFrom)} – ${formatShortDate(filters.dateTo)}`
+    }
+    return filters.dateFrom
+      ? `Ab ${formatShortDate(filters.dateFrom)}`
+      : `Bis ${formatShortDate(filters.dateTo)}`
+  }
   if (filterId === 'venue') {
     if (!filters.venue.length) return 'Alle Hallen'
     return filters.venue.length === 1 ? filters.venue[0] : filters.venue.length + ' Hallen'
+  }
+  if (filterId === 'leagues') {
+    if (!filters.leagues.length) return 'Alle Ligen'
+    return filters.leagues.length === 1 ? filters.leagues[0] : filters.leagues.length + ' Ligen'
+  }
+  if (filterId === 'licenses') {
+    if (!filters.licenses.length) return 'Alle Lizenzstufen'
+    return filters.licenses.length <= 2 ? filters.licenses.join(', ') : filters.licenses.length + ' Lizenzen'
   }
   return filters[filterId]
 }
@@ -1927,7 +2750,7 @@ function getFilterOptions(filter) {
 }
 
 function isFilterOptionSelected(filterId, option) {
-  return filterId === 'venue' ? filters.venue.includes(option) : filters[filterId] === option
+  return MULTI_FILTER_IDS.has(filterId) ? filters[filterId].includes(option) : filters[filterId] === option
 }
 
 async function toggleFilterDropdown(filterId) {
@@ -1956,27 +2779,81 @@ function closeFilterSheet() {
 }
 
 function selectFilterOption(filterId, option) {
-  if (filterId === 'venue') {
-    const selectedIndex = filters.venue.indexOf(option)
+  if (MULTI_FILTER_IDS.has(filterId)) {
+    const list = filters[filterId]
+    const selectedIndex = list.indexOf(option)
     if (selectedIndex === -1) {
-      filters.venue.push(option)
+      list.push(option)
     } else {
-      filters.venue.splice(selectedIndex, 1)
+      list.splice(selectedIndex, 1)
     }
     return
   }
 
   filters[filterId] = option
   if (filterId === 'date' && option !== 'Bestimmtes Datum') filters.dateValue = ''
+  if (filterId === 'date' && option !== 'Datumsbereich') {
+    filters.dateFrom = ''
+    filters.dateTo = ''
+  }
   closeFilterDropdown()
 }
 
-function clearVenueFilter() {
-  filters.venue.splice(0)
+function clearMultiFilter(filterId) {
+  if (MULTI_FILTER_IDS.has(filterId)) {
+    filters[filterId].splice(0)
+  }
   closeFilterDropdown()
+}
+
+function toggleLeagueType(leagueType) {
+  const index = filters.leagueTypes.indexOf(leagueType)
+  if (index === -1) {
+    filters.leagueTypes.push(leagueType)
+  } else {
+    filters.leagueTypes.splice(index, 1)
+  }
+}
+
+function clearTimeWindow() {
+  filters.timeFrom = ''
+  filters.timeTo = ''
+}
+
+function addExclusionSlot() {
+  if (!canAddExclusionSlot.value) return
+  const newSlot = {
+    id: `${exclusionDraft.scope}-${exclusionDraft.scope === 'weekday' ? exclusionDraft.weekday : ''}-${exclusionDraft.scope === 'date' ? exclusionDraft.date : ''}-${exclusionDraft.from}-${exclusionDraft.to}-${Date.now()}`,
+    scope: exclusionDraft.scope,
+    weekday: exclusionDraft.scope === 'weekday' ? exclusionDraft.weekday : null,
+    date: exclusionDraft.scope === 'date' ? exclusionDraft.date : '',
+    from: exclusionDraft.from,
+    to: exclusionDraft.to
+  }
+
+  const isDuplicate = filters.excludedTimeSlots.some((slot) => (
+    slot.scope === newSlot.scope
+    && slot.weekday === newSlot.weekday
+    && slot.date === newSlot.date
+    && slot.from === newSlot.from
+    && slot.to === newSlot.to
+  ))
+  if (!isDuplicate) {
+    filters.excludedTimeSlots.push(newSlot)
+  }
+
+  exclusionDraft.from = ''
+  exclusionDraft.to = ''
+  if (exclusionDraft.scope === 'date') exclusionDraft.date = ''
+}
+
+function removeExclusionSlot(slotId) {
+  const index = filters.excludedTimeSlots.findIndex((slot) => slot.id === slotId)
+  if (index !== -1) filters.excludedTimeSlots.splice(index, 1)
 }
 
 function isQuickFilterActive(filterId) {
+  if (filterId === 'travel') return isTravelFilterActive.value
   if (filterId === 'atRisk') return filters.atRiskOnly
   if (filterId === 'lse') return isLseFilterActive.value
   if (filterId === 'nearby') return filters.nearbyOnly
@@ -1985,8 +2862,17 @@ function isQuickFilterActive(filterId) {
 }
 
 function toggleQuickFilter(filterId) {
+  if (filterId === 'travel') {
+    openTravelFilterSheet()
+    return
+  }
   if (filterId === 'lse') {
-    filters.license = isLseFilterActive.value ? defaultFilters.license : 'LSE'
+    const index = filters.licenses.indexOf('LSE')
+    if (index === -1) {
+      filters.licenses.push('LSE')
+    } else {
+      filters.licenses.splice(index, 1)
+    }
     return
   }
   if (filterId === 'atRisk') {
@@ -2011,13 +2897,32 @@ function removeFilter(filterKey) {
     filters.nearbyOnly = false
     return
   }
-  if (filterKey === 'venue') {
-    clearVenueFilter()
+  if (filterKey === 'travel') {
+    filters.travelFilter.enabled = false
+    if (sortBy.value === 'travelTime') sortBy.value = DEFAULT_SORT_BY
+    return
+  }
+  if (filterKey === 'timeWindow') {
+    clearTimeWindow()
+    return
+  }
+  if (filterKey.startsWith('excludeSlot:')) {
+    removeExclusionSlot(filterKey.slice('excludeSlot:'.length))
+    return
+  }
+  if (filterKey === 'leagueTypes') {
+    filters.leagueTypes.splice(0)
+    return
+  }
+  if (MULTI_FILTER_IDS.has(filterKey)) {
+    clearMultiFilter(filterKey)
     return
   }
   if (filterKey === 'date') {
     filters.date = defaultFilters.date
     filters.dateValue = ''
+    filters.dateFrom = ''
+    filters.dateTo = ''
     return
   }
   filters[filterKey] = defaultFilters[filterKey]
@@ -2026,7 +2931,18 @@ function removeFilter(filterKey) {
 function clearFilters() {
   search.value = ''
   currentPage.value = 1
-  Object.assign(filters, createDefaultFilters())
+  sortBy.value = DEFAULT_SORT_BY
+  sortDirection.value = DEFAULT_SORT_DIRECTION
+  selectedRadiusKm.value = 25
+  const freshDefaults = createDefaultFilterState()
+  Object.assign(filters, freshDefaults)
+  travelDraft.address = ''
+  travelDraft.origin = null
+  travelDraft.mode = DEFAULT_TRAVEL_MODE
+  travelDraft.maxMinutes = DEFAULT_MAX_TRAVEL_MINUTES
+  travelResultsMap.value = new Map()
+  travelState.notice = ''
+  clearPersistedFilterState()
   closeFilterDropdown()
 }
 
@@ -2096,7 +3012,7 @@ async function goToPage(page) {
   if (nextPage === currentPage.value) return
 
   currentPage.value = nextPage
-  if (dataSourceMode.value === 'live') await loadLiveGames()
+  if (dataSourceMode.value === 'live' && !isClientPaginated.value) await loadLiveGames()
 }
 
 async function refreshGames() {
@@ -2153,6 +3069,7 @@ function closeGame() {
 
 function closeOverlays() {
   closeFilterSheet()
+  closeTravelFilterSheet()
   isRadiusPickerOpen.value = false
   isImprintOpen.value = false
   isSupportOpen.value = false
@@ -2189,6 +3106,9 @@ onMounted(() => {
 onUnmounted(() => {
   stopAutoUpdate()
   removeFilterDropdownViewportListeners()
+  if (travelSuggestTimer) window.clearTimeout(travelSuggestTimer)
+  if (travelSuggestController) travelSuggestController.abort()
+  if (travelRoutingController) travelRoutingController.abort()
   window.removeEventListener('resize', updateTableViewAvailability)
 })
 </script>
@@ -2987,6 +3907,33 @@ onUnmounted(() => {
   --table-columns: 6rem minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 3.8rem 4.6rem 1.4rem;
 }
 
+.game-table--with-travel {
+  --table-columns: 6rem minmax(0, 1fr) minmax(0, 0.8fr) minmax(0, 1.2fr) minmax(0, 1.2fr) 3.8rem 4.8rem 1.4rem;
+}
+
+.game-table--with-distance-and-travel {
+  --table-columns: 6rem minmax(0, 0.95fr) minmax(0, 0.78fr) minmax(0, 1.15fr) minmax(0, 1.15fr) 3.8rem 4.4rem 4.6rem 1.4rem;
+}
+
+.travel-status-banner {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  margin-bottom: 0.75rem;
+  padding: 0.6rem 0.8rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 11px;
+  background: var(--mvp-surface);
+  color: var(--mvp-text-soft);
+  font-size: 0.66rem;
+  font-weight: 600;
+}
+
+.travel-status-banner svg {
+  flex: 0 0 auto;
+  color: var(--mvp-brand);
+}
+
 .game-table-header,
 .game-table-main,
 .game-table-secondary {
@@ -3140,6 +4087,8 @@ onUnmounted(() => {
 }
 
 .table-distance svg { color: var(--mvp-text-faint); }
+.table-distance--travel { color: var(--mvp-green); font-weight: 700; }
+.table-distance--travel svg { color: var(--mvp-green); }
 .table-distance--unknown { color: var(--mvp-text-faint); }
 .table-cell--action { justify-self: end; }
 
@@ -3409,6 +4358,14 @@ onUnmounted(() => {
 .game-tag--license {
   background: var(--mvp-blue-soft);
   color: var(--mvp-blue);
+}
+
+.game-tag--travel {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.28rem;
+  background: var(--mvp-green-soft);
+  color: var(--mvp-green);
 }
 
 .card-action {
@@ -4433,6 +5390,364 @@ onUnmounted(() => {
 
 .radius-disable {
   margin-top: 0.9rem;
+}
+
+.filter-field-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+
+.filter-field-header > span {
+  color: var(--mvp-text-soft);
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.filter-inline-reset {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.3rem;
+  padding: 0;
+  border: 0;
+  background: transparent;
+  color: var(--mvp-brand);
+  font-size: 0.62rem;
+  font-weight: 750;
+}
+
+.filter-inline-reset:hover {
+  color: var(--mvp-brand-dark);
+  text-decoration: underline;
+  text-underline-offset: 2px;
+}
+
+.filter-hint {
+  color: var(--mvp-text-faint);
+  font-size: 0.6rem;
+  font-weight: 600;
+}
+
+.filter-section-note {
+  margin: 0;
+  color: var(--mvp-text-faint);
+  font-size: 0.62rem;
+}
+
+.filter-chip-group {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.4rem;
+}
+
+.filter-chip {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 2.1rem;
+  padding: 0.35rem 0.7rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 999px;
+  background: var(--mvp-surface-muted);
+  color: var(--mvp-text-soft);
+  font-size: 0.66rem;
+  font-weight: 700;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.filter-chip:hover {
+  border-color: var(--mvp-border-strong);
+  color: var(--mvp-text);
+}
+
+.filter-chip.is-active {
+  border-color: var(--mvp-brand);
+  background: var(--mvp-brand-soft);
+  color: var(--mvp-brand);
+}
+
+.filter-chip--small {
+  min-height: 1.8rem;
+  padding: 0.25rem 0.55rem;
+  font-size: 0.61rem;
+}
+
+.filter-inline-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.55rem;
+}
+
+.filter-sub-field {
+  display: grid;
+  gap: 0.25rem;
+  min-width: 0;
+}
+
+.filter-sub-field > span {
+  color: var(--mvp-text-faint);
+  font-size: 0.6rem;
+  font-weight: 700;
+}
+
+.filter-sub-field input {
+  width: 100%;
+  min-width: 0;
+  min-height: 2.45rem;
+  padding: 0 0.65rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 10px;
+  background: var(--mvp-surface-muted);
+  color: var(--mvp-text);
+  font-size: 0.7rem;
+  font-weight: 600;
+}
+
+.filter-sub-field input:focus {
+  border-color: var(--mvp-brand);
+  outline: none;
+  box-shadow: 0 0 0 3px var(--mvp-brand-soft);
+}
+
+.filter-exclusion-card {
+  gap: 0.55rem;
+  padding: 0.8rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 14px;
+  background: color-mix(in srgb, var(--mvp-surface-muted) 55%, transparent);
+}
+
+.exclusion-scope-row,
+.exclusion-weekday-row {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+}
+
+.exclusion-add-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.6rem;
+  margin-top: 0.1rem;
+}
+
+.exclusion-add-button {
+  min-height: 2rem;
+  padding: 0.35rem 0.7rem;
+  font-size: 0.64rem;
+  white-space: nowrap;
+}
+
+.exclusion-list {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.35rem;
+  padding-top: 0.45rem;
+  border-top: 1px solid var(--mvp-border);
+}
+
+.exclusion-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.35rem;
+  padding: 0.3rem 0.5rem;
+  border: 1px solid var(--mvp-danger-border);
+  border-radius: 8px;
+  background: var(--mvp-danger-soft);
+  color: var(--mvp-danger);
+  font-size: 0.61rem;
+  font-weight: 750;
+}
+
+.exclusion-pill:hover {
+  filter: brightness(0.96);
+}
+
+.travel-field {
+  display: grid;
+  gap: 0.4rem;
+  margin-bottom: 1rem;
+}
+
+.travel-field > span {
+  color: var(--mvp-text-soft);
+  font-size: 0.66rem;
+  font-weight: 800;
+}
+
+.travel-address-input {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+  min-height: 2.75rem;
+  padding: 0 0.75rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 11px;
+  background: var(--mvp-surface-muted);
+  color: var(--mvp-text-faint);
+}
+
+.travel-address-input:focus-within {
+  border-color: var(--mvp-brand);
+  box-shadow: 0 0 0 3px var(--mvp-brand-soft);
+}
+
+.travel-address-input input {
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  outline: 0;
+  background: transparent;
+  color: var(--mvp-text);
+  font-size: 0.74rem;
+  font-weight: 600;
+}
+
+.design-mvp .travel-address-input input:focus-visible {
+  outline: 0;
+  outline-offset: 0;
+}
+
+.travel-address-input input::placeholder {
+  color: var(--mvp-text-faint);
+  font-weight: 500;
+}
+
+.travel-address-input > svg {
+  flex: 0 0 auto;
+  color: var(--mvp-brand);
+  font-size: 0.75rem;
+}
+
+.travel-address-input > button {
+  display: grid;
+  flex: 0 0 auto;
+  width: 1.4rem;
+  height: 1.4rem;
+  place-items: center;
+  padding: 0;
+  border: 0;
+  border-radius: 50%;
+  background: var(--mvp-surface-strong);
+  color: var(--mvp-text-soft);
+  font-size: 0.6rem;
+}
+
+.travel-suggestions {
+  display: grid;
+  gap: 0.2rem;
+  max-height: 11rem;
+  overflow-y: auto;
+  padding: 0.35rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 11px;
+  background: var(--mvp-surface-solid);
+  box-shadow: var(--mvp-shadow-small);
+}
+
+.travel-suggestion-item {
+  display: flex;
+  align-items: flex-start;
+  gap: 0.5rem;
+  padding: 0.45rem 0.5rem;
+  border: 0;
+  border-radius: 8px;
+  background: transparent;
+  color: var(--mvp-text);
+  text-align: left;
+}
+
+.travel-suggestion-item:hover {
+  background: var(--mvp-brand-soft);
+}
+
+.travel-suggestion-item svg {
+  flex: 0 0 auto;
+  margin-top: 0.15rem;
+  color: var(--mvp-brand);
+  font-size: 0.66rem;
+}
+
+.travel-suggestion-item > span {
+  display: grid;
+  min-width: 0;
+  gap: 0.08rem;
+}
+
+.travel-suggestion-item strong {
+  font-size: 0.68rem;
+  font-weight: 700;
+}
+
+.travel-suggestion-item small {
+  overflow: hidden;
+  color: var(--mvp-text-faint);
+  font-size: 0.58rem;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.travel-origin-badge {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.38rem;
+  margin: 0;
+  padding: 0.4rem 0.6rem;
+  border-radius: 9px;
+  background: var(--mvp-green-soft);
+  color: var(--mvp-green) !important;
+  font-size: 0.64rem;
+  font-weight: 700;
+}
+
+.travel-mode-group {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 0.45rem;
+}
+
+.travel-mode-button {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.3rem;
+  min-height: 3.4rem;
+  padding: 0.5rem;
+  border: 1px solid var(--mvp-border);
+  border-radius: 12px;
+  background: var(--mvp-surface-muted);
+  color: var(--mvp-text-soft);
+  font-size: 0.68rem;
+  font-weight: 700;
+  transition: border-color 0.2s ease, background 0.2s ease, color 0.2s ease;
+}
+
+.travel-mode-button:hover {
+  border-color: var(--mvp-border-strong);
+  color: var(--mvp-text);
+}
+
+.travel-mode-button.is-active {
+  border-color: var(--mvp-brand);
+  background: var(--mvp-brand-soft);
+  color: var(--mvp-brand);
+}
+
+.travel-mode-button svg {
+  font-size: 0.9rem;
+}
+
+.travel-duration-value {
+  margin-top: 0.25rem;
+}
+
+.travel-attribution {
+  margin: 0.85rem 0 0;
+  color: var(--mvp-text-faint) !important;
+  font-size: 0.58rem;
 }
 
 .is-spinning {
